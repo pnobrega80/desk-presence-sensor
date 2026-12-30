@@ -1,0 +1,166 @@
+# Desk Presence Sensor - ESPHome configuration
+# ESP32-S3-Zero + HLK-LD2410C + 0.96" SSD1306 OLED
+#
+# 1. Change the values in "substitutions" below.
+# 2. Put wifi_ssid and wifi_password in your ESPHome secrets.
+# 3. Flash over USB the first time. Later updates can go over Wi-Fi.
+
+substitutions:
+  name: presence-sensor              # lowercase letters, numbers and dashes only
+  friendly_name: "Presence Sensor"   # name shown in Home Assistant
+  room: "Living Room"                # shown on the screen when someone arrives
+
+  # Home Assistant entities to show on the screen.
+  # Leave them as they are if you have none: that line stays empty.
+  temperature_entity: sensor.living_room_temperature
+  humidity_entity: sensor.living_room_humidity
+  temperature_unit: "°C"             # must match the unit of your sensor
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 4MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: quad
+
+logger:
+
+# Home Assistant creates the encryption key when you add the device
+api:
+  encryption:
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+# The radar has its own Bluetooth. Turn this switch off once, after installing:
+# Home Assistant does not need it.
+switch:
+  - platform: ld2410
+    bluetooth:
+      name: "Radar Bluetooth"
+
+# Bluetooth proxy for Home Assistant (optional: delete these two blocks if unused)
+esp32_ble_tracker:
+  scan_parameters:
+    active: true
+bluetooth_proxy:
+  active: true
+
+# LD2410C radar
+uart:
+  id: ld_uart
+  tx_pin: GPIO5
+  rx_pin: GPIO4
+  baud_rate: 256000
+  parity: NONE
+  stop_bits: 1
+
+ld2410:
+  uart_id: ld_uart
+
+binary_sensor:
+  - platform: ld2410
+    has_target:
+      id: presence
+      name: Presence
+    has_moving_target:
+      id: moving
+      name: Moving
+    has_still_target:
+      name: Still
+
+sensor:
+  - platform: ld2410
+    detection_distance:
+      name: Distance
+
+  # These come from Home Assistant, only to show them on the screen
+  - platform: homeassistant
+    id: temp_ha
+    entity_id: ${temperature_entity}
+    internal: true
+  - platform: homeassistant
+    id: hum_ha
+    entity_id: ${humidity_entity}
+    internal: true
+
+# OLED 0.96" (SSD1306, I2C)
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: font_clock
+    size: 32
+    glyphs: "0123456789:-"
+  - file: "gfonts://Roboto"
+    id: font_text
+    size: 13
+    glyphsets:
+      - GF_Latin_Core
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    address: 0x3C
+    contrast: 30%   # lower = less OLED wear. Raise it if hard to read
+    lambda: |-
+      static bool was_present = false;
+      static uint32_t arrived_at = 0;
+
+      // Draw only while someone is in the room (saves the OLED)
+      if (!id(presence).state) {
+        was_present = false;
+        return;
+      }
+      if (!was_present) {
+        was_present = true;
+        arrived_at = millis();
+      }
+
+      // Shift everything slightly to spread OLED wear:
+      // 1 pixel sideways every minute (0 to 7), 1 pixel down every 8 minutes
+      const int dx = (millis() / 60000) % 8;
+      const int dy = (millis() / 480000) % 2;
+
+      // Top strip: room name for the first minute, plus the presence dot
+      if (millis() - arrived_at < 60000) {
+        it.print(dx, 7 + dy, id(font_text), TextAlign::CENTER_LEFT, "${room}");
+      }
+      if (id(moving).state) {
+        it.filled_circle(115 + dx, 7 + dy, 5);   // filled = moving
+      } else {
+        it.circle(115 + dx, 7 + dy, 5);          // hollow = still
+      }
+
+      // Clock
+      auto now = id(ha_time).now();
+      if (now.is_valid()) {
+        it.strftime(60 + dx, 32 + dy, id(font_clock), TextAlign::CENTER, "%H:%M", now);
+      } else {
+        it.print(60 + dx, 32 + dy, id(font_clock), TextAlign::CENTER, "--:--");
+      }
+
+      // Bottom line: temperature and humidity
+      if (!std::isnan(id(temp_ha).state)) {
+        it.printf(4 + dx, 55 + dy, id(font_text), TextAlign::CENTER_LEFT, "%.1f ${temperature_unit}", id(temp_ha).state);
+      }
+      if (!std::isnan(id(hum_ha).state)) {
+        it.printf(116 + dx, 55 + dy, id(font_text), TextAlign::CENTER_RIGHT, "%.0f %%", id(hum_ha).state);
+      }
