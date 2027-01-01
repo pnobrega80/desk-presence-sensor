@@ -34,4 +34,5 @@ The 3D-printed case is on MakerWorld.
 | OLED | SDA | GPIO8 |
 
 **Check your OLED before soldering.** Its pins must be in this order: GND, VCC, SCL, SDA. Some modules swap GND and VCC. Those will not work on this PCB and may be damaged.
+
 Makerworld: https://makerworld.com/pt/models/3998410-desk-presence-sensor-for-home-assistant#profileId-4673187
